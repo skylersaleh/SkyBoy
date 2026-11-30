@@ -1984,8 +1984,15 @@ static FORCE_INLINE void sb_process_audio(sb_gb_t *gb, sb_emu_state_t*emu, doubl
 
     //Advance each channel    
     for(int i=0;i<4;++i)seq->chan_t[i]  +=sample_delta_t*freq_hz[i];
-    //Generate new noise value if needed
-    if(seq->chan_t[3]>=1.0) {
+
+    //Generate new noise values if needed.. average the output bit over multiple noise clock ticks
+    float noise_steps = sample_delta_t*freq_hz[3];
+    float noise_held = seq->chan_t[3]-noise_steps;
+    float noise = 0;
+    while(seq->chan_t[3]>=1.0) {
+      noise += ((seq->lfsr4 & 1) * 2.-1.)*(1.0-noise_held);
+      noise_held = 0; // Subsequent ticks will be in full steps, so this'll be 0 anyways.
+      seq->chan_t[3]-=1.0;
       int bit = (seq->lfsr4 ^ (seq->lfsr4 >> 1)) & 1;
       seq->lfsr4 >>= 1;
       seq->lfsr4 |= bit << 14;
@@ -1994,6 +2001,10 @@ static FORCE_INLINE void sb_process_audio(sb_gb_t *gb, sb_emu_state_t*emu, doubl
         seq->lfsr4 |= bit << 6;
       }
     }
+    // Finally we average dat output from ch4 to reduce dat aliasing. (the output volume would be too loud otehrwise)
+    // This also isn't accurate per-say, but it seems fine enough? Someone smarter will have a better solution, I'm sure!
+    noise += ((seq->lfsr4 & 1) * 2.-1.)*(seq->chan_t[3]-noise_held);
+    noise /= noise_steps;
     
     //Loopback
     for(int i=0;i<4;++i) seq->chan_t[i]-=(int)seq->chan_t[i];
@@ -2010,7 +2021,7 @@ static FORCE_INLINE void sb_process_audio(sb_gb_t *gb, sb_emu_state_t*emu, doubl
     channels[0] = sb_bandlimited_square(seq->chan_t[0],duty1,sample_delta_t*freq_hz[0])*v[0];
     channels[1] = sb_bandlimited_square(seq->chan_t[1],duty2,sample_delta_t*freq_hz[1])*v[1];
     channels[2] = (dat-wav_offset)/8.;
-    channels[3] = ((seq->lfsr4 & 1) * 2.-1.)*v[3];
+    channels[3] = noise*v[3];
 
     #ifdef GBA_AUDIO
       for(int i=0;i<2;++i)channels[4+i] = audio->fifo[i].data[audio->fifo[i].read_ptr&0x1f]/128.;
