@@ -1929,8 +1929,8 @@ static FORCE_INLINE void sb_process_audio(sb_gb_t *gb, sb_emu_state_t*emu, doubl
   //These are type int to allow them to be multiplied to enable/disable
   float chan_l[6]={0};float chan_r[6]={0};
   for(int i=0;i<4;++i){
-    chan_l[i] = SB_BFE(chan_sel,i,1);
-    chan_r[i] = SB_BFE(chan_sel,i+4,1);
+    chan_l[i] = SB_BFE(chan_sel,i+4,1);
+    chan_r[i] = SB_BFE(chan_sel,i,1);
   }
 
   #ifdef GBA_AUDIO
