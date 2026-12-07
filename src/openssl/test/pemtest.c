@@ -1,7 +1,7 @@
 /*
- * Copyright 2017-2023 The OpenSSL Project Authors. All Rights Reserved.
+ * Copyright 2017-2025 The OpenSSL Project Authors. All Rights Reserved.
  *
- * Licensed under the OpenSSL license (the "License").  You may not use
+ * Licensed under the Apache License 2.0 (the "License").  You may not use
  * this file except in compliance with the License.  You can obtain a copy
  * in the file LICENSE in the source distribution or at
  * https://www.openssl.org/source/license.html
@@ -21,12 +21,14 @@ typedef struct {
 
 static TESTDATA b64_pem_data[] = {
     { "hello world",
-      "aGVsbG8gd29ybGQ=" },
+        "aGVsbG8gd29ybGQ=" },
     { "a very ooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooong input",
-      "YSB2ZXJ5IG9vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29uZyBpbnB1dA==" }
+        "YSB2ZXJ5IG9vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29uZyBpbnB1dA==" }
 };
 
 static const char *pemtype = "PEMTESTDATA";
+
+static char *pemfile;
 
 static int test_b64(int idx)
 {
@@ -43,14 +45,14 @@ static int test_b64(int idx)
         || !TEST_true(BIO_printf(b, "%s\n", encoded))
         || !TEST_true(BIO_printf(b, "-----END %s-----\n", pemtype))
         || !TEST_true(PEM_read_bio_ex(b, &name, &header, &data, &len,
-                                      PEM_FLAG_ONLY_B64)))
+            PEM_FLAG_ONLY_B64)))
         goto err;
     if (!TEST_int_eq(memcmp(pemtype, name, strlen(pemtype)), 0)
-        || !TEST_int_eq(len, strlen(raw))
+        || !TEST_long_eq(len, (long)strlen(raw))
         || !TEST_int_eq(memcmp(data, raw, strlen(raw)), 0))
         goto err;
     ret = 1;
- err:
+err:
     BIO_free(b);
     OPENSSL_free(name);
     OPENSSL_free(header);
@@ -72,7 +74,7 @@ static int test_invalid(void)
         || !TEST_true(BIO_printf(b, "-----END %s-----\n", pemtype))
         /* Expected to fail due to non-base64 character */
         || TEST_true(PEM_read_bio_ex(b, &name, &header, &data, &len,
-                                     PEM_FLAG_ONLY_B64))) {
+            PEM_FLAG_ONLY_B64))) {
         BIO_free(b);
         return 0;
     }
@@ -83,19 +85,29 @@ static int test_invalid(void)
     return 1;
 }
 
+static int test_cert_key_cert(void)
+{
+    EVP_PKEY *key;
+
+    if (!TEST_ptr(key = load_pkey_pem(pemfile, NULL)))
+        return 0;
+
+    EVP_PKEY_free(key);
+    return 1;
+}
+
 static int test_empty_payload(void)
 {
     BIO *b;
-    static char *emptypay =
-        "-----BEGIN CERTIFICATE-----\n"
-        "-\n" /* Base64 EOF character */
-        "-----END CERTIFICATE-----";
+    static char *emptypay = "-----BEGIN CERTIFICATE-----\n"
+                            "-\n" /* Base64 EOF character */
+                            "-----END CERTIFICATE-----";
     char *name = NULL, *header = NULL;
     unsigned char *data = NULL;
     long len;
     int ret = 0;
 
-    b = BIO_new_mem_buf(emptypay, strlen(emptypay));
+    b = BIO_new_mem_buf(emptypay, (int)strlen(emptypay));
     if (!TEST_ptr(b))
         return 0;
 
@@ -104,7 +116,7 @@ static int test_empty_payload(void)
         goto err;
 
     ret = 1;
- err:
+err:
     OPENSSL_free(name);
     OPENSSL_free(header);
     OPENSSL_free(data);
@@ -112,10 +124,42 @@ static int test_empty_payload(void)
     return ret;
 }
 
+static int test_protected_params(void)
+{
+    BIO *b;
+    static char *protectedpay = "-----BEGIN RSA PRIVATE KEY-----\n"
+                                "Proc-Type: 4,ENCRYPTED\n"
+                                "DEK-Info: AES-256-CBC,4A44448ED28992710556549B35100CEA\n"
+                                "\n"
+                                "Xw3INxKeH+rUUF57mjATpvj6zknVhedwrlRmRvnwlLv5wqIy5Ae4UVLPh7SUswfC\n"
+                                "-----END RSA PRIVATE KEY-----\n";
+    EVP_PKEY *pkey = NULL;
+    int ret = 0;
+
+    b = BIO_new_mem_buf(protectedpay, (int)strlen(protectedpay));
+    if (!TEST_ptr(b))
+        return 0;
+
+    /* Expected to fail because we cannot decrypt protected PEM files */
+    pkey = PEM_read_bio_Parameters(b, NULL);
+    if (!TEST_ptr_null(pkey))
+        goto err;
+
+    ret = 1;
+err:
+    EVP_PKEY_free(pkey);
+    BIO_free(b);
+    return ret;
+}
+
 int setup_tests(void)
 {
+    if (!TEST_ptr(pemfile = test_get_argument(0)))
+        return 0;
     ADD_ALL_TESTS(test_b64, OSSL_NELEM(b64_pem_data));
     ADD_TEST(test_invalid);
+    ADD_TEST(test_cert_key_cert);
     ADD_TEST(test_empty_payload);
+    ADD_TEST(test_protected_params);
     return 1;
 }
